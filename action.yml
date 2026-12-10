@@ -1,0 +1,44 @@
+name: Stratum Security Scan
+description: Scan the repository with Stratum (dependencies, SAST, secrets) and fail the check on findings at or above a severity.
+branding:
+  icon: shield
+  color: blue
+inputs:
+  api_key:
+    description: Stratum API key (sk_stratum_...). Store it as a repository secret.
+    required: true
+  fail_on:
+    description: "Lowest severity that fails the check: critical, high, medium, low, or none."
+    default: high
+  fail_on_secrets:
+    description: Fail the check when secrets are found.
+    default: "true"
+  path:
+    description: Directory to scan.
+    default: "."
+  timeout:
+    description: Seconds to wait for the scan to finish.
+    default: "600"
+  api_url:
+    description: Stratum API base URL.
+    default: https://api.stratum-app.com
+outputs:
+  scan_id:
+    description: Stratum scan id.
+    value: ${{ steps.scan.outputs.scan_id }}
+  result:
+    description: pass or fail.
+    value: ${{ steps.scan.outputs.result }}
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/scan.sh"
+      env:
+        STRATUM_API_KEY: ${{ inputs.api_key }}
+        STRATUM_API_URL: ${{ inputs.api_url }}
+        FAIL_ON: ${{ inputs.fail_on }}
+        FAIL_ON_SECRETS: ${{ inputs.fail_on_secrets }}
+        SCAN_PATH: ${{ inputs.path }}
+        TIMEOUT: ${{ inputs.timeout }}

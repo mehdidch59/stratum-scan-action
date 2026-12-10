@@ -1,0 +1,10 @@
+name: Stratum
+on: pull_request
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mehdidch59/stratum-scan-action@v1
+        with:
+          api_key: ${{ secrets.STRATUM_API_KEY }}
