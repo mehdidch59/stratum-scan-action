@@ -3,7 +3,6 @@
 # Needs bash, curl, jq, zip (all preinstalled on GitHub's ubuntu-latest runners).
 set -euo pipefail
 
-: "${STRATUM_API_KEY:?STRATUM_API_KEY is empty: add it as a repository secret}"
 API_URL="${STRATUM_API_URL:-https://api.stratum-app.com}"
 API_URL="${API_URL%/}"
 FAIL_ON="$(echo "${FAIL_ON:-high}" | tr '[:lower:]' '[:upper:]')"
@@ -60,6 +59,7 @@ if [ "${1:-}" = "--self-test" ]; then
   echo "self-test OK"; exit 0
 fi
 
+: "${STRATUM_API_KEY:?STRATUM_API_KEY is empty: add it as a repository secret}"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 archive="$work/source.zip"
 (cd "$SCAN_PATH" && zip -qr "$archive" . -x '.git/*' '*/node_modules/*' 'node_modules/*')
