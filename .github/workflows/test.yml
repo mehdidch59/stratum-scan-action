@@ -4,7 +4,7 @@ jobs:
   self-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: shellcheck scan.sh
       - run: bash scan.sh --self-test
       - run: bash test/mock_e2e.sh
