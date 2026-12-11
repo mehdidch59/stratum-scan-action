@@ -114,7 +114,9 @@ if [ "${1:-}" = "--self-test" ]; then
   md=$(echo '{"vulnerabilities":[{"id":"CVE-1","pkg_name":"a|b`<img>","installed_version":"1","severity":"HIGH"}],"secrets":[{"detector_name":"AWS","raw_secret":"AKIA_DO_NOT_PRINT","file_path":"x.env","line_number":3}]}' | report fail https://x/scans/1)
   grep -q '^<!-- stratum-scan -->$' <<<"$md" || { echo "FAIL: report marker missing"; exit 1; }
   grep -q 'Stratum: failed' <<<"$md" || { echo "FAIL: report verdict missing"; exit 1; }
+  # shellcheck disable=SC2016 # literal backticks: Markdown code spans
   grep -qF '| HIGH | `CVE-1` | `a b <img>` |' <<<"$md" || { echo "FAIL: finding row not escaped"; exit 1; }
+  # shellcheck disable=SC2016
   grep -qF '| `AWS` | `x.env:3` |' <<<"$md" || { echo "FAIL: secret row missing"; exit 1; }
   grep -q AKIA_DO_NOT_PRINT <<<"$md" && { echo "FAIL: raw secret in report"; exit 1; }
   echo '{}' | report pass u | grep -q 'Stratum: passed' || { echo "FAIL: clean report"; exit 1; }
