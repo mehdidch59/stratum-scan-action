@@ -17,6 +17,9 @@ on: pull_request
 jobs:
   scan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # results comment on the PR
     steps:
       - uses: actions/checkout@v5
       - uses: mehdidch59/stratum-scan-action@v1
@@ -34,12 +37,16 @@ jobs:
 | `path` | `.` | Directory to scan. |
 | `timeout` | `600` | Seconds to wait for the result. |
 | `api_url` | `https://api.stratum-app.com` | API base URL. |
+| `comment` | `true` | Post the results as a pull request comment, updated on each push. Needs `pull-requests: write`. |
+| `github_token` | `github.token` | Token used for that comment. |
 
 Outputs: `scan_id`, `result` (`pass` / `fail`).
 
 ## How it works
 
 The action zips the checkout (without `.git` and `node_modules`), uploads it to `POST /api/scan/ci` as a `CODE` scan, polls `GET /api/status/{scan_id}`, and applies the threshold to the returned findings. It fails closed: an unreachable API, a failed scan, a timeout or a missing result all fail the check. Secret values are never printed, only the detector and file.
+
+The results also appear in the job summary and, on pull requests, in a single comment that each new push updates: counts by severity, the blocking findings and the secrets found (location only), with a link to the full report in the console. If the token cannot comment, the action prints a warning and the check result is unchanged.
 
 Pull requests from forks don't receive repository secrets, so the scan fails on them with "STRATUM_API_KEY is empty".
 

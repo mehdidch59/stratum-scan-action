@@ -22,6 +22,12 @@ inputs:
   api_url:
     description: Stratum API base URL.
     default: https://api.stratum-app.com
+  comment:
+    description: "Post the results as a pull request comment, updated on each run. Needs 'pull-requests: write'."
+    default: "true"
+  github_token:
+    description: Token used to comment on the pull request.
+    default: ${{ github.token }}
 outputs:
   scan_id:
     description: Stratum scan id.
@@ -42,3 +48,5 @@ runs:
         FAIL_ON_SECRETS: ${{ inputs.fail_on_secrets }}
         SCAN_PATH: ${{ inputs.path }}
         TIMEOUT: ${{ inputs.timeout }}
+        STRATUM_COMMENT: ${{ inputs.comment }}
+        STRATUM_GITHUB_TOKEN: ${{ inputs.github_token }}
