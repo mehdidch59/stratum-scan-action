@@ -28,8 +28,11 @@ inputs:
   comment:
     description: "Post the results as a pull request comment, updated on each run. Needs 'pull-requests: write'."
     default: "true"
+  fix_pr:
+    description: "Open (or update) one pull request that bumps vulnerable pinned dependencies to their fixed version. Python requirements*.txt only for now. Needs 'contents: write' and 'pull-requests: write'."
+    default: "false"
   github_token:
-    description: Token used to comment on the pull request.
+    description: Token used to comment on the pull request and to open the fix pull request.
     default: ${{ github.token }}
 outputs:
   scan_id:
@@ -38,6 +41,9 @@ outputs:
   result:
     description: pass or fail.
     value: ${{ steps.scan.outputs.result }}
+  fix_pr:
+    description: Number of the fix pull request, when fix_pr opened or updated one.
+    value: ${{ steps.scan.outputs.fix_pr }}
 runs:
   using: composite
   steps:
@@ -53,4 +59,5 @@ runs:
         TIMEOUT: ${{ inputs.timeout }}
         IGNORE: ${{ inputs.ignore }}
         STRATUM_COMMENT: ${{ inputs.comment }}
+        STRATUM_FIX_PR: ${{ inputs.fix_pr }}
         STRATUM_GITHUB_TOKEN: ${{ inputs.github_token }}

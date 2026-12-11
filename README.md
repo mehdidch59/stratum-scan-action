@@ -39,9 +39,10 @@ jobs:
 | `api_url` | `https://api.stratum-app.com` | API base URL. |
 | `ignore` | | Vulnerabilities that don't fail the check: `CVE-2024-1234`, or `CVE-2024-1234:2027-01-31` until that date. Comma or newline separated. Ignored findings stay listed in the comment. |
 | `comment` | `true` | Post the results as a pull request comment, updated on each push. Needs `pull-requests: write`. |
-| `github_token` | `github.token` | Token used for that comment. |
+| `fix_pr` | `false` | Open a pull request that bumps vulnerable dependencies to their fixed version. See [Fix pull requests](#fix-pull-requests). |
+| `github_token` | `github.token` | Token used for the comment and the fix pull request. |
 
-Outputs: `scan_id`, `result` (`pass` / `fail`).
+Outputs: `scan_id`, `result` (`pass` / `fail`), `fix_pr` (number of the fix pull request, if any).
 
 ## How it works
 
@@ -52,6 +53,31 @@ The results also appear in the job summary and, on pull requests, in a single co
 Pull requests from forks don't receive repository secrets, so the scan fails on them with "STRATUM_API_KEY is empty".
 
 No dependency is installed: it uses `bash`, `curl`, `jq` and `zip`, which GitHub's `ubuntu-latest` runners already have.
+
+## Fix pull requests
+
+With `fix_pr: true`, when a dependency finding has a fixed version, the action bumps the pinned version and opens one pull request with the bumps. Each run updates the same pull request.
+
+```yaml
+    permissions:
+      contents: write       # push the fix branch
+      pull-requests: write  # open the fix pull request and comment
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mehdidch59/stratum-scan-action@v1
+        with:
+          api_key: ${{ secrets.STRATUM_API_KEY }}
+          fix_pr: true
+```
+
+Also turn on **Settings > Actions > General > Allow GitHub Actions to create and approve pull requests**: without it, GitHub refuses the pull request.
+
+- **Where it goes.** The bumps are committed to `stratum-fix/<branch>` and the pull request targets the scanned branch: on a pull request, its head branch, so merging the fix updates that pull request. The scanned branch itself is never written to. Each run resets `stratum-fix/<branch>`, so don't push your own commits there.
+- **What it changes.** Only `name==version` pins in `requirements*.txt` files (Python) under `path`, when the installed version is the vulnerable one. It takes the smallest fixed version that covers every CVE of the package. Ranges (`>=`), other ecosystems and files using `--hash` are left alone. Findings listed in `ignore` are not bumped.
+- **What it skips.** Pull requests from forks (their token can't write) and runs outside GitHub Actions.
+- **Fail-safe.** If the fix pull request can't be opened, the action prints a warning and the check result is unchanged.
+- **No checks on the fix pull request.** GitHub doesn't start workflows for pushes and pull requests made with `github.token`. To get them, pass a personal access token (`contents` and `pull-requests` write) as `github_token`.
+- **Review it.** A newer version can change behaviour: let your tests run before merging.
 
 ## Other CI systems
 
