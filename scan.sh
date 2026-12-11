@@ -129,13 +129,14 @@ fi
 : "${STRATUM_API_KEY:?STRATUM_API_KEY is empty: add it as a repository secret}"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 archive="$work/source.zip"
+repo="${GITHUB_REPOSITORY:-source}" # unset outside GitHub (GitLab, Jenkins, Azure)
 (cd "$SCAN_PATH" && zip -qr "$archive" . -x '.git/*' '*/node_modules/*' 'node_modules/*')
 echo "Uploading $(du -h "$archive" | cut -f1) to $API_URL"
 
 # 1. Submit (wait=false: the API's blocking mode outlasts Cloudflare's 100 s proxy limit)
 code=$(curl -sS -o "$work/submit.json" -w '%{http_code}' -X POST "$API_URL/api/scan/ci" \
   -H "X-API-Key: $STRATUM_API_KEY" \
-  -F "file=@$archive;filename=${GITHUB_REPOSITORY//\//_}.zip" \
+  -F "file=@$archive;filename=${repo//\//_}.zip" \
   -F scan_type=CODE -F wait=false) || { echo "::error::Stratum API unreachable at $API_URL"; exit 1; }
 if [ "$code" != 200 ]; then echo "::error::Scan submit failed (HTTP $code): $(head -c 300 "$work/submit.json")"; exit 1; fi
 scan_id=$(jq -er .scan_id "$work/submit.json") || { echo "::error::No scan_id in response"; exit 1; }
