@@ -37,6 +37,7 @@ jobs:
 | `path` | `.` | Directory to scan. |
 | `timeout` | `600` | Seconds to wait for the result. |
 | `api_url` | `https://api.stratum-app.com` | API base URL. |
+| `ignore` | | Vulnerabilities that don't fail the check: `CVE-2024-1234`, or `CVE-2024-1234:2027-01-31` until that date. Comma or newline separated. Ignored findings stay listed in the comment. |
 | `comment` | `true` | Post the results as a pull request comment, updated on each push. Needs `pull-requests: write`. |
 | `github_token` | `github.token` | Token used for that comment. |
 
