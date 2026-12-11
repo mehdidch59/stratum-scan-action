@@ -137,7 +137,7 @@ fix_text() {
     if test("--hash") then {text: ., applied: []} else
     split("\n")
     | map(. as $l
-      | (try capture("^(?<pre>\\s*(?<name>[A-Za-z0-9][A-Za-z0-9._-]*)\\s*(\\[[^\\]]*\\])?\\s*==\\s*)(?<v>[A-Za-z0-9.+!-]+)(?<rest>(\\s|;|#).*)?$") catch null) as $m
+      | ([capture("^(?<pre>\\s*(?<name>[A-Za-z0-9][A-Za-z0-9._-]*)\\s*(\\[[^\\]]*\\])?\\s*==\\s*)(?<v>[A-Za-z0-9.+!-]+)(?<rest>(\\s|;|#).*)?$")] | .[0]) as $m # null when no pin
       | (if $m then first($bumps[] | select((.name | norm) == ($m.name | norm) and .from == $m.v)) // null else null end) as $b
       | if $b then {l: ($m.pre + $b.to + ($m.rest // "")), b: $b} else {l: $l} end)
     | {text: (map(.l) | join("\n")), applied: [.[].b // empty]} end'
