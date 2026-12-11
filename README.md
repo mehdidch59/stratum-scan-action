@@ -52,6 +52,14 @@ Pull requests from forks don't receive repository secrets, so the scan fails on 
 
 No dependency is installed: it uses `bash`, `curl`, `jq` and `zip`, which GitHub's `ubuntu-latest` runners already have.
 
+## Other CI systems
+
+`scan.sh` runs anywhere with `bash`, `curl`, `jq` and `zip`. Set `STRATUM_API_KEY` from a secret variable and optionally `FAIL_ON`, `FAIL_ON_SECRETS`, `SCAN_PATH`, `TIMEOUT`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mehdidch59/stratum-scan-action/v1/scan.sh | bash
+```
+
 ## Develop
 
 ```sh
