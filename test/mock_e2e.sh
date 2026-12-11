@@ -27,7 +27,7 @@ ws=$(mktemp -d); log=$(mktemp); printf 'PyYAML==5.3\nrequests==2.31.0\n' > "$ws/
 echo '{"pull_request":{"number":7,"head":{"ref":"feature","sha":"headsha","repo":{"full_name":"o/r"}}}}' > "$event"
 fixrun() { # expected_exit [env...]: runs scan.sh on $ws with the pip scenario
   local want=$1; shift
-  : > "$log"; SCENARIO=pip GH_LOG="$log" "$@" python3 "$here/mock_api.py" 8765 & pid=$!; sleep 1
+  : > "$log"; env SCENARIO=pip GH_LOG="$log" "$@" python3 "$here/mock_api.py" 8765 & pid=$!; sleep 1
   (cd "$ws" && env "$@" STRATUM_API_URL=http://127.0.0.1:8765 GITHUB_API_URL=http://127.0.0.1:8765 STRATUM_GITHUB_TOKEN=t \
     GITHUB_EVENT_PATH="$event" GITHUB_REPOSITORY=o/r GITHUB_SHA=mergesha STRATUM_COMMENT=false \
     STRATUM_API_KEY=sk_stratum_test SCAN_PATH=. TIMEOUT=30 POLL_INTERVAL=1 bash "$here/../scan.sh") >/tmp/out.txt 2>&1; got=$?
@@ -46,7 +46,7 @@ check "fix pr: branch created from the head commit" \
 check "fix pr: opened into the head branch" \
   'any(c["method"]=="POST" and c["path"]=="/repos/o/r/pulls" and c["body"]["base"]=="feature" and c["body"]["head"]=="stratum-fix/feature" and "CVE-2020-14343" in c["body"]["body"] for c in calls)'
 check "fix pr: scanned branch never written" \
-  'all(c["method"]=="GET" or "stratum-fix/feature" in json.dumps(c) for c in calls)'
+  'len(calls) > 3 and all(c["method"]=="GET" or "stratum-fix/feature" in json.dumps(c) for c in calls)'
 grep -q 'Fix pull request: .*/o/r/pull/9' /tmp/out.txt && echo "ok   fix pr: link printed" || { echo "FAIL fix pr: link"; cat /tmp/out.txt; fails=1; }
 fixrun 1 || fails=1
 check "fix pr: off by default" 'calls == []'
