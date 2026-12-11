@@ -66,7 +66,7 @@ report() {
         ($s[:20][] | "| \(.detector_name | code) | \("\(.file_path // ""):\(.line_number // "")" | code) |")
        else empty end),
       "",
-      "Fails on \($fail_on | ascii_downcase) and above\(if $secrets == "true" then " and on secrets" else "" end). [Full report](\($url))"
+      "Blocking: \([(if $min > 0 then "\($fail_on | ascii_downcase) and above" else empty end), (if $secrets == "true" then "secrets" else empty end)] | if length == 0 then "nothing" else join(", ") end). [Full report](\($url))"
     ] | join("\n")'
 }
 
@@ -120,6 +120,9 @@ if [ "${1:-}" = "--self-test" ]; then
   grep -qF '| `AWS` | `x.env:3` |' <<<"$md" || { echo "FAIL: secret row missing"; exit 1; }
   grep -q AKIA_DO_NOT_PRINT <<<"$md" && { echo "FAIL: raw secret in report"; exit 1; }
   echo '{}' | report pass u | grep -q 'Stratum: passed' || { echo "FAIL: clean report"; exit 1; }
+  grep -q 'Blocking: high and above, secrets\.' <<<"$md" || { echo "FAIL: footer"; exit 1; }
+  FAIL_ON=NONE FAIL_ON_SECRETS=false; echo '{}' | report pass u | grep -q 'Blocking: nothing\.' || { echo "FAIL: footer none"; exit 1; }
+  FAIL_ON=HIGH FAIL_ON_SECRETS=true
   echo "self-test OK"; exit 0
 fi
 
