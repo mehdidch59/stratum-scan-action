@@ -13,4 +13,12 @@ run clean  sk_stratum_test 0
 run vuln   sk_stratum_test 1
 run failed sk_stratum_test 1
 run clean  sk_stratum_bad  1
+
+# PR comment: the report is posted to the pull request named in the event file
+event=$(mktemp); comment=$(mktemp); echo '{"pull_request":{"number":7}}' > "$event"
+SCENARIO=vuln COMMENT_OUT="$comment" python3 "$here/mock_api.py" 8765 & pid=$!; sleep 1
+STRATUM_API_URL=http://127.0.0.1:8765 GITHUB_API_URL=http://127.0.0.1:8765 STRATUM_GITHUB_TOKEN=t GITHUB_EVENT_PATH="$event" \
+  STRATUM_API_KEY=sk_stratum_test SCAN_PATH="$here" TIMEOUT=30 POLL_INTERVAL=1 GITHUB_REPOSITORY=o/r bash "$here/../scan.sh" >/tmp/out.txt 2>&1
+kill $pid; wait $pid 2>/dev/null
+if grep -q 'Stratum: failed' "$comment" && grep -qF '`CVE-2021-23337`' "$comment"; then echo "ok   pr comment"; else echo "FAIL pr comment"; cat /tmp/out.txt "$comment"; fails=1; fi
 exit $fails

@@ -12,13 +12,14 @@ SCAN_PATH="${SCAN_PATH:-.}"
 
 case "$FAIL_ON" in CRITICAL|HIGH|MEDIUM|LOW|NONE) ;; *) echo "::error::fail_on must be critical, high, medium, low or none (got '$FAIL_ON')"; exit 2 ;; esac
 
+# UNKNOWN ranks as LOW so fail_on: low still catches it
+JQ_RANK='def rank: {"CRITICAL":4,"HIGH":3,"MEDIUM":2,"LOW":1,"UNKNOWN":1,"NONE":0}[ascii_upcase] // error("unknown severity: \(.)");'
+
 # gate: reads the scan result JSON on stdin, prints a summary, exits 1 unless it ends in GATE=PASS.
 # Fails closed: bad JSON or an unexpected shape makes jq error, so no GATE=PASS line is printed.
 gate() {
   local out
-  out=$(jq -r --arg fail_on "$FAIL_ON" --arg secrets "$FAIL_ON_SECRETS" '
-    # UNKNOWN ranks as LOW so fail_on: low still catches it
-    def rank: {"CRITICAL":4,"HIGH":3,"MEDIUM":2,"LOW":1,"UNKNOWN":1,"NONE":0}[ascii_upcase] // error("unknown severity: \(.)");
+  out=$(jq -r --arg fail_on "$FAIL_ON" --arg secrets "$FAIL_ON_SECRETS" "$JQ_RANK"'
     (if type == "object" then . else error("result is not an object") end)
     | ($fail_on | rank) as $min
     | (.vulnerabilities // []) as $v
@@ -35,6 +36,59 @@ gate() {
   ') || out="GATE=ERROR (could not read the scan result)"
   printf '%s\n' "$out"
   grep -qx 'GATE=PASS' <<<"$out"
+}
+
+# report: reads the scan result JSON on stdin, prints a Markdown report. $1 = pass|fail, $2 = scan URL.
+# Values come from the scanned code, so they go in code spans with ` | and newlines removed: no HTML, links or @mentions.
+report() {
+  jq -r --arg fail_on "$FAIL_ON" --arg secrets "$FAIL_ON_SECRETS" --arg gate "$1" --arg url "$2" "$JQ_RANK"'
+    def code: tostring | gsub("[`|\r\n]"; " ") | "`\(.)`";
+    (.vulnerabilities // []) as $v
+    | (.secrets // []) as $s
+    | ($fail_on | rank) as $min
+    | [$v[] | select($min > 0 and (.severity | rank) >= $min)] as $blocking
+    | def n($sev): [$v[] | select(.severity | ascii_upcase == $sev)] | length;
+    [ "<!-- stratum-scan -->",
+      (if $gate == "pass" then "### ✅ Stratum: passed" else "### ❌ Stratum: failed" end),
+      "",
+      "| Critical | High | Medium | Low | Secrets |",
+      "|---:|---:|---:|---:|---:|",
+      "| \(n("CRITICAL")) | \(n("HIGH")) | \(n("MEDIUM")) | \(n("LOW")) | \($s | length) |",
+      (if ($blocking | length) > 0 then
+        "", "**Findings at or above \($fail_on)**", "",
+        "| Severity | ID | Package | Installed | Fixed in |", "|---|---|---|---|---|",
+        ($blocking[:20][] | "| \(.severity | ascii_upcase) | \(.id | code) | \(.pkg_name | code) | \(.installed_version | code) | \(.fixed_version // "no fix" | code) |"),
+        (if ($blocking | length) > 20 then "", "…and \(($blocking | length) - 20) more in the full report." else empty end)
+       else empty end),
+      (if ($s | length) > 0 then
+        "", "**Secrets** (values are never shown)\(if $secrets == "true" then "" else ", not blocking" end)", "",
+        "| Detector | Location |", "|---|---|",
+        ($s[:20][] | "| \(.detector_name | code) | \("\(.file_path // ""):\(.line_number // "")" | code) |")
+       else empty end),
+      "",
+      "Blocking: \([(if $min > 0 then "\($fail_on | ascii_downcase) and above" else empty end), (if $secrets == "true" then "secrets" else empty end)] | if length == 0 then "nothing" else join(", ") end). [Full report](\($url))"
+    ] | join("\n")'
+}
+
+# comment_on_pr: posts the report file $1 on the pull request, or updates the previous Stratum comment.
+# Never fails the check: forks and read-only tokens only get a warning.
+comment_on_pr() {
+  [ "${STRATUM_COMMENT:-true}" = true ] || return 0
+  [ -n "${STRATUM_GITHUB_TOKEN:-}" ] && [ -f "${GITHUB_EVENT_PATH:-}" ] || return 0
+  local pr api body id
+  pr=$(jq -r '.pull_request.number // empty' "$GITHUB_EVENT_PATH" 2>/dev/null) || return 0
+  [ -n "$pr" ] || return 0
+  api="${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/issues"
+  local auth=(-H "Authorization: Bearer $STRATUM_GITHUB_TOKEN" -H "Accept: application/vnd.github+json")
+  body=$(jq -Rs '{body: .}' "$1")
+  # shortcut: only the first 100 comments are searched, a longer thread gets a new comment
+  id=$(curl -fsS "${auth[@]}" "$api/$pr/comments?per_page=100" \
+    | jq -r '[.[] | select(.body | startswith("<!-- stratum-scan -->"))][0].id // empty') || id=""
+  if [ -n "$id" ]; then
+    curl -fsS -o /dev/null -X PATCH "${auth[@]}" "$api/comments/$id" -d "$body"
+  else
+    curl -fsS -o /dev/null -X POST "${auth[@]}" "$api/$pr/comments" -d "$body"
+  fi || echo "::warning::Could not comment on the pull request: give the job 'pull-requests: write' permission, or set comment: false."
 }
 
 # Self-test of the gate logic, no network: `scan.sh --self-test`
@@ -56,6 +110,19 @@ if [ "${1:-}" = "--self-test" ]; then
   echo '{"vulnerabilities":[{"severity":null}]}' | gate >/dev/null && { echo "FAIL: null severity must fail closed"; exit 1; }
   echo 'not json' | gate >/dev/null && { echo "FAIL: bad JSON must fail closed"; exit 1; }
   echo 'null' | gate >/dev/null && { echo "FAIL: null result must fail closed"; exit 1; }
+  FAIL_ON=HIGH
+  md=$(echo '{"vulnerabilities":[{"id":"CVE-1","pkg_name":"a|b`<img>","installed_version":"1","severity":"HIGH"}],"secrets":[{"detector_name":"AWS","raw_secret":"AKIA_DO_NOT_PRINT","file_path":"x.env","line_number":3}]}' | report fail https://x/scans/1)
+  grep -q '^<!-- stratum-scan -->$' <<<"$md" || { echo "FAIL: report marker missing"; exit 1; }
+  grep -q 'Stratum: failed' <<<"$md" || { echo "FAIL: report verdict missing"; exit 1; }
+  # shellcheck disable=SC2016 # literal backticks: Markdown code spans
+  grep -qF '| HIGH | `CVE-1` | `a b <img>` |' <<<"$md" || { echo "FAIL: finding row not escaped"; exit 1; }
+  # shellcheck disable=SC2016
+  grep -qF '| `AWS` | `x.env:3` |' <<<"$md" || { echo "FAIL: secret row missing"; exit 1; }
+  grep -q AKIA_DO_NOT_PRINT <<<"$md" && { echo "FAIL: raw secret in report"; exit 1; }
+  echo '{}' | report pass u | grep -q 'Stratum: passed' || { echo "FAIL: clean report"; exit 1; }
+  grep -q 'Blocking: high and above, secrets\.' <<<"$md" || { echo "FAIL: footer"; exit 1; }
+  FAIL_ON=NONE FAIL_ON_SECRETS=false; echo '{}' | report pass u | grep -q 'Blocking: nothing\.' || { echo "FAIL: footer none"; exit 1; }
+  FAIL_ON=HIGH FAIL_ON_SECRETS=true
   echo "self-test OK"; exit 0
 fi
 
@@ -93,11 +160,16 @@ done
 
 # 3. Gate
 jq -e '.result | type == "object"' "$work/status.json" >/dev/null || { echo "::error::Scan completed without a result"; exit 1; }
-echo "Console: https://console.stratum-app.com"
-if jq '.result' "$work/status.json" | gate; then
-  echo "result=pass" >> "${GITHUB_OUTPUT:-/dev/null}"
-else
-  echo "result=fail" >> "${GITHUB_OUTPUT:-/dev/null}"
+scan_url="${STRATUM_CONSOLE_URL:-https://console.stratum-app.com}/scans/$scan_id"
+echo "Report: $scan_url"
+if jq '.result' "$work/status.json" | gate; then verdict=pass; else verdict=fail; fi
+echo "result=$verdict" >> "${GITHUB_OUTPUT:-/dev/null}"
+# the report is extra: if it cannot be built, the gate verdict above still stands
+if jq '.result' "$work/status.json" | report "$verdict" "$scan_url" > "$work/report.md"; then
+  [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$work/report.md" >> "$GITHUB_STEP_SUMMARY"
+  comment_on_pr "$work/report.md"
+fi
+if [ "$verdict" = fail ]; then
   echo "::error::Stratum gate failed: findings at or above $FAIL_ON"
   exit 1
 fi
