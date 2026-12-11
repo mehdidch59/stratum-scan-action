@@ -138,16 +138,17 @@ if [ "${1:-}" = "--self-test" ]; then
   # shellcheck disable=SC2016
   grep -qF '| `AWS` | `x.env:3` |' <<<"$md" || { echo "FAIL: secret row missing"; exit 1; }
   grep -q AKIA_DO_NOT_PRINT <<<"$md" && { echo "FAIL: raw secret in report"; exit 1; }
-  echo '{}' | report pass u | grep -q 'Stratum: passed' || { echo "FAIL: clean report"; exit 1; }
+  out=$(echo '{}' | report pass u); grep -q 'Stratum: passed' <<<"$out" || { echo "FAIL: clean report"; exit 1; }
   grep -q 'Blocking: high and above, secrets\.' <<<"$md" || { echo "FAIL: footer"; exit 1; }
-  FAIL_ON=NONE FAIL_ON_SECRETS=false; echo '{}' | report pass u | grep -q 'Blocking: nothing\.' || { echo "FAIL: footer none"; exit 1; }
+  FAIL_ON=NONE FAIL_ON_SECRETS=false; out=$(echo '{}' | report pass u); grep -q 'Blocking: nothing\.' <<<"$out" || { echo "FAIL: footer none"; exit 1; }
   FAIL_ON=HIGH FAIL_ON_SECRETS=true
   two='{"vulnerabilities":[{"id":"CVE-1","pkg_name":"a","installed_version":"1","severity":"HIGH"},{"id":"CVE-2","pkg_name":"b","installed_version":"1","severity":"HIGH"}]}'
   IGNORE="CVE-1, CVE-2:2999-01-01"; echo "$two" | apply_ignores | gate >/dev/null || { echo "FAIL: ignored findings must not block"; exit 1; }
   IGNORE="CVE-1 CVE-2:2000-01-01"; echo "$two" | apply_ignores | gate >/dev/null && { echo "FAIL: expired ignore must block"; exit 1; }
   IGNORE="CVE-1"
+  out=$(echo "$two" | apply_ignores | report fail u)
   # shellcheck disable=SC2016
-  echo "$two" | apply_ignores | report fail u | grep -qF '| HIGH | `CVE-1` | `a` | no expiry |' || { echo "FAIL: ignored row"; echo "$two" | apply_ignores | report fail u; exit 1; }
+  grep -qF '| HIGH | `CVE-1` | `a` | no expiry |' <<<"$out" || { echo "FAIL: ignored row"; echo "$out"; exit 1; }
   IGNORE="CVE-1;rm"; echo "$two" | apply_ignores >/dev/null 2>&1 && { echo "FAIL: malformed ignore must error"; exit 1; }
   IGNORE=""; echo "$two" | apply_ignores | jq -e '.ignored == [] and (.vulnerabilities | length) == 2' >/dev/null || { echo "FAIL: empty ignore"; exit 1; }
   echo "self-test OK"; exit 0
