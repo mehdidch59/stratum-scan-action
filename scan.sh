@@ -147,7 +147,7 @@ if [ "${1:-}" = "--self-test" ]; then
   IGNORE="CVE-1 CVE-2:2000-01-01"; echo "$two" | apply_ignores | gate >/dev/null && { echo "FAIL: expired ignore must block"; exit 1; }
   IGNORE="CVE-1"
   # shellcheck disable=SC2016
-  echo "$two" | apply_ignores | report fail u | grep -qF '| HIGH | `CVE-1` | `a` | no expiry |' || { echo "FAIL: ignored row"; exit 1; }
+  echo "$two" | apply_ignores | report fail u | grep -qF '| HIGH | `CVE-1` | `a` | no expiry |' || { echo "FAIL: ignored row"; echo "$two" | apply_ignores | report fail u; exit 1; }
   IGNORE="CVE-1;rm"; echo "$two" | apply_ignores >/dev/null 2>&1 && { echo "FAIL: malformed ignore must error"; exit 1; }
   IGNORE=""; echo "$two" | apply_ignores | jq -e '.ignored == [] and (.vulnerabilities | length) == 2' >/dev/null || { echo "FAIL: empty ignore"; exit 1; }
   echo "self-test OK"; exit 0
