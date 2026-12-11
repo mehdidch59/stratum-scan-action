@@ -15,6 +15,20 @@ case "$FAIL_ON" in CRITICAL|HIGH|MEDIUM|LOW|NONE) ;; *) echo "::error::fail_on m
 # UNKNOWN ranks as LOW so fail_on: low still catches it
 JQ_RANK='def rank: {"CRITICAL":4,"HIGH":3,"MEDIUM":2,"LOW":1,"UNKNOWN":1,"NONE":0}[ascii_upcase] // error("unknown severity: \(.)");'
 
+# apply_ignores: moves the vulnerabilities listed in IGNORE ("CVE-1, GHSA-x:2027-01-31", optional expiry date,
+# inclusive) from .vulnerabilities to .ignored. An expired entry stops applying; a malformed one is an error.
+apply_ignores() {
+  jq --arg ignore "${IGNORE:-}" --arg today "$(date -u +%F)" '
+    ($ignore | [splits("[\\s,]+")] | map(select(. != ""))
+     | map(if test("^[A-Za-z0-9._-]+(:[0-9]{4}-[0-9]{2}-[0-9]{2})?$") then split(":") | {id: .[0], until: .[1]}
+           else error("invalid ignore entry: \(.) (expected ID or ID:YYYY-MM-DD)") end)
+     | map(select(.until == null or .until >= $today))) as $rules
+    | (if type == "object" then . else error("result is not an object") end)
+    | (.vulnerabilities // []) as $v
+    | .ignored = [$v[] | . as $x | ($rules | map(select(.id == $x.id)) | first) as $r | select($r) | . + {ignored_until: $r.until}]
+    | .vulnerabilities = [$v[] | . as $x | select(any($rules[]; .id == $x.id) | not)]'
+}
+
 # gate: reads the scan result JSON on stdin, prints a summary, exits 1 unless it ends in GATE=PASS.
 # Fails closed: bad JSON or an unexpected shape makes jq error, so no GATE=PASS line is printed.
 gate() {
@@ -59,6 +73,11 @@ report() {
         "| Severity | ID | Package | Installed | Fixed in |", "|---|---|---|---|---|",
         ($blocking[:20][] | "| \(.severity | ascii_upcase) | \(.id | code) | \(.pkg_name | code) | \(.installed_version | code) | \(.fixed_version // "no fix" | code) |"),
         (if ($blocking | length) > 20 then "", "…and \(($blocking | length) - 20) more in the full report." else empty end)
+       else empty end),
+      (if (.ignored // []) != [] then
+        "", "**Ignored** (\(.ignored | length), \("`ignore`") input)", "",
+        "| Severity | ID | Package | Until |", "|---|---|---|---|",
+        (.ignored[:20][] | "| \(.severity | ascii_upcase) | \(.id | code) | \(.pkg_name | code) | \(.ignored_until // "no expiry") |")
        else empty end),
       (if ($s | length) > 0 then
         "", "**Secrets** (values are never shown)\(if $secrets == "true" then "" else ", not blocking" end)", "",
@@ -123,6 +142,13 @@ if [ "${1:-}" = "--self-test" ]; then
   grep -q 'Blocking: high and above, secrets\.' <<<"$md" || { echo "FAIL: footer"; exit 1; }
   FAIL_ON=NONE FAIL_ON_SECRETS=false; echo '{}' | report pass u | grep -q 'Blocking: nothing\.' || { echo "FAIL: footer none"; exit 1; }
   FAIL_ON=HIGH FAIL_ON_SECRETS=true
+  two='{"vulnerabilities":[{"id":"CVE-1","pkg_name":"a","installed_version":"1","severity":"HIGH"},{"id":"CVE-2","pkg_name":"b","installed_version":"1","severity":"HIGH"}]}'
+  IGNORE="CVE-1, CVE-2:2999-01-01"; echo "$two" | apply_ignores | gate >/dev/null || { echo "FAIL: ignored findings must not block"; exit 1; }
+  IGNORE="CVE-1 CVE-2:2000-01-01"; echo "$two" | apply_ignores | gate >/dev/null && { echo "FAIL: expired ignore must block"; exit 1; }
+  # shellcheck disable=SC2016
+  IGNORE="CVE-1"; echo "$two" | apply_ignores | report fail u | grep -qF '| HIGH | `CVE-1` | `a` | no expiry |' || { echo "FAIL: ignored row"; exit 1; }
+  IGNORE="CVE-1;rm"; echo "$two" | apply_ignores >/dev/null 2>&1 && { echo "FAIL: malformed ignore must error"; exit 1; }
+  IGNORE=""; echo "$two" | apply_ignores | jq -e '.ignored == [] and (.vulnerabilities | length) == 2' >/dev/null || { echo "FAIL: empty ignore"; exit 1; }
   echo "self-test OK"; exit 0
 fi
 
@@ -163,10 +189,11 @@ done
 jq -e '.result | type == "object"' "$work/status.json" >/dev/null || { echo "::error::Scan completed without a result"; exit 1; }
 scan_url="${STRATUM_CONSOLE_URL:-https://console.stratum-app.com}/scans/$scan_id"
 echo "Report: $scan_url"
-if jq '.result' "$work/status.json" | gate; then verdict=pass; else verdict=fail; fi
+jq '.result' "$work/status.json" | apply_ignores > "$work/result.json" || { echo "::error::Could not apply the ignore list"; exit 1; }
+if gate < "$work/result.json"; then verdict=pass; else verdict=fail; fi
 echo "result=$verdict" >> "${GITHUB_OUTPUT:-/dev/null}"
 # the report is extra: if it cannot be built, the gate verdict above still stands
-if jq '.result' "$work/status.json" | report "$verdict" "$scan_url" > "$work/report.md"; then
+if report "$verdict" "$scan_url" < "$work/result.json" > "$work/report.md"; then
   [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$work/report.md" >> "$GITHUB_STEP_SUMMARY"
   comment_on_pr "$work/report.md"
 fi
